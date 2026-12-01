@@ -756,6 +756,9 @@ header {
 }
 .submit-btn-block:active { opacity: 0.85; }
 
+.weekday-toggle { width:34px; height:34px; border-radius:50%; border:1px solid var(--apple-border); background:#fff; font-size:14px; font-weight:700; color:var(--apple-text-secondary); cursor:pointer; }
+.weekday-toggle.selected { background:var(--oasis-primary); color:#fff; border-color:var(--oasis-primary); }
+
 .apple-signin-btn {
     width: 100%;
     padding: 12px;
@@ -1276,6 +1279,25 @@ async function resolveMemberIdentity(user) {
                 </div>
             </div>
 
+            <!-- 📅 指定星期重複 -->
+            <div style="margin:8px 0; background:rgba(22,163,74,0.06); padding:8px 12px; border-radius:10px; border:1px solid rgba(22,163,74,0.18);">
+                <div style="font-size:13px; font-weight:700; color:#15803d; margin-bottom:6px;">📅 指定星期重複（例如星期一、三、五）</div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button type="button" class="weekday-toggle" data-day="1" onclick="toggleWeekday(this)">一</button>
+                    <button type="button" class="weekday-toggle" data-day="2" onclick="toggleWeekday(this)">二</button>
+                    <button type="button" class="weekday-toggle" data-day="3" onclick="toggleWeekday(this)">三</button>
+                    <button type="button" class="weekday-toggle" data-day="4" onclick="toggleWeekday(this)">四</button>
+                    <button type="button" class="weekday-toggle" data-day="5" onclick="toggleWeekday(this)">五</button>
+                    <button type="button" class="weekday-toggle" data-day="6" onclick="toggleWeekday(this)">六</button>
+                    <button type="button" class="weekday-toggle" data-day="0" onclick="toggleWeekday(this)">日</button>
+                </div>
+                <div style="display:flex; align-items:center; gap:6px; margin-top:8px;">
+                    <span style="font-size:13px;">連續</span>
+                    <input type="number" id="formEventWeekCount" class="form-input" value="4" min="1" max="12" style="width:64px; padding:4px 8px;">
+                    <span style="font-size:13px;">週（淨係新增活動先生效）</span>
+                </div>
+            </div>
+
             <!-- 🔔 提醒通知設定 -->
             <label class="form-label">🔔 活動前提醒通知：</label>
             <select id="formEventReminder" class="form-input">
@@ -1491,10 +1513,15 @@ async function resolveMemberIdentity(user) {
 // ─── 香港法定假期引擎 (官方離線清單 + 自動遠端同步) ───
 let HK_HOLIDAYS_MAP = {
     "2026-01-01": "元旦", "2026-02-17": "年初一", "2026-02-18": "年初二", "2026-02-19": "年初三",
-    "2026-04-03": "耶穌受難節", "2026-04-04": "清明節", "2026-04-06": "復活節",
+    "2026-04-03": "耶穌受難節", "2026-04-04": "耶穌受難節翌日", "2026-04-06": "清明節翌日", "2026-04-07": "復活節星期一翌日",
     "2026-05-01": "勞動節", "2026-05-25": "佛誕翌日", "2026-06-19": "端午節",
     "2026-07-01": "特區紀念日", "2026-09-26": "中秋翌日", "2026-10-01": "國慶日",
-    "2026-10-19": "重陽節", "2026-12-25": "聖誕節", "2026-12-26": "節禮日"
+    "2026-10-19": "重陽節翌日", "2026-12-25": "聖誕節", "2026-12-26": "節禮日",
+    "2027-01-01": "元旦", "2027-02-06": "年初一", "2027-02-08": "年初三", "2027-02-09": "年初四",
+    "2027-03-26": "耶穌受難節", "2027-03-27": "耶穌受難節翌日", "2027-03-29": "復活節星期一",
+    "2027-04-05": "清明節", "2027-05-01": "勞動節", "2027-05-13": "佛誕",
+    "2027-06-09": "端午節", "2027-07-01": "特區紀念日", "2027-09-16": "中秋翌日",
+    "2027-10-01": "國慶日", "2027-10-08": "重陽節", "2027-12-25": "聖誕節", "2027-12-27": "節禮日"
 };
 
 async function syncHongKongPublicHolidays() {
@@ -2054,6 +2081,28 @@ async function saveEvent() {
         });
     }
 
+    // 📅 指定星期重複：淨係新增活動先生效，修改唔會再生
+    if (!editKey) {
+        const selDays = Array.from(document.querySelectorAll('.weekday-toggle.selected')).map(b => parseInt(b.dataset.day, 10));
+        const weekCount = Math.min(12, Math.max(0, parseInt(document.getElementById('formEventWeekCount').value, 10) || 0));
+        if (selDays.length > 0 && weekCount > 0) {
+            const spanDays = (endDate && endDate > date) ? Math.round((new Date(endDate + "T12:00:00") - new Date(date + "T12:00:00")) / 86400000) : 0;
+            const targets = weekdayCopyDates(date, selDays, weekCount);
+            const base = { title, time, category, assignee, isPinned, isPrivate, location, travelMinutes, travelMode, invitees, reminderMinutes, reminder2Minutes, remindAtDeparture, attachment: currentAttachmentData, ownerUid };
+            for (const tDate of targets) {
+                const tEnd = spanDays > 0 ? addDaysStr(tDate, spanDays) : null;
+                await createActivityOnDate(base, tDate, tEnd);
+            }
+            if (targets.length > 0) {
+                cacheActivities(window.activities);
+                renderCalendar();
+                renderAgenda();
+                updateAISummary();
+                await HIG.alert("已複製", `已按指定星期新增 ${targets.length} 個相同活動。`);
+            }
+        }
+    }
+
     if (!navigator.onLine) {
         OfflineQueue.push({ type: editKey && !editKey.startsWith("local_") ? "UPDATE" : "CREATE", tempId, path: `family_calendar_activities/${editKey}`, data: payload });
         return HIG.alert("離線暫存", "已暫存於本機，連線時將自動同步。");
@@ -2317,6 +2366,71 @@ function sendInvite(actId) {
     window.location.href = `mailto:${to}?subject=${subject}&body=${body}`;
 }
 
+// ─── 複製活動：指定星期 + 逐日生副本 ───
+function toggleWeekday(btn) { btn.classList.toggle('selected'); }
+function addDaysStr(dateStr, n) {
+    const d = new Date(dateStr + "T12:00:00");
+    d.setDate(d.getDate() + n);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, '0') + "-" + String(d.getDate()).padStart(2, '0');
+}
+function weekdayCopyDates(startDateStr, days, weeks) {
+    // days 用 JS getDay() 數字：0=日 … 6=六；由開始日期嗰個星期嘅星期一計起
+    const start = new Date(startDateStr + "T12:00:00");
+    const monday = new Date(start);
+    monday.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+    const startMs = start.getTime();
+    const out = [];
+    for (let w = 0; w < weeks; w++) {
+        for (const d of days) {
+            const dt = new Date(monday);
+            dt.setDate(monday.getDate() + w * 7 + ((d + 6) % 7));
+            if (dt.getTime() <= startMs) continue; // 開始嗰日已經存咗，之前嘅日子唔要
+            out.push(dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, '0') + "-" + String(dt.getDate()).padStart(2, '0'));
+            if (out.length >= 60) return out;
+        }
+    }
+    return out;
+}
+async function createActivityOnDate(base, targetDate, targetEndDate) {
+    const nowTs = Date.now();
+    const tempId = "local_" + nowTs + "_" + Math.random().toString(36).slice(2, 6);
+    let payload = null;
+    if (base.isPrivate) {
+        const env = { title: base.title, date: targetDate, endDate: targetEndDate, time: base.time, category: base.category, assignee: base.assignee, isPinned: base.isPinned, reminderMinutes: base.reminderMinutes, reminder2Minutes: base.reminder2Minutes, remindAtDeparture: base.remindAtDeparture, location: base.location, travelMinutes: base.travelMinutes, travelMode: base.travelMode, invitees: base.invitees, attachment: base.attachment, isExpense: false };
+        const encrypted = await MemberE2EE.encryptWithPublicKey(JSON.stringify(env), base.assignee);
+        payload = { encrypted, isPrivate: true, owner: base.assignee, ownerUid: base.ownerUid || "", updatedAt: nowTs };
+    } else {
+        const cipherTitle = await E2EE.encrypt(base.title);
+        payload = { title: cipherTitle, date: targetDate, endDate: targetEndDate, time: base.time, category: base.category, assignee: base.assignee, isPinned: base.isPinned, reminderMinutes: base.reminderMinutes, reminder2Minutes: base.reminder2Minutes, remindAtDeparture: base.remindAtDeparture, location: base.location, travelMinutes: base.travelMinutes, travelMode: base.travelMode, invitees: base.invitees, attachment: base.attachment, isPrivate: false, isExpense: false, updatedAt: nowTs };
+    }
+    const localItem = { id: tempId, title: base.title, date: targetDate, endDate: targetEndDate, time: base.time, category: base.category, assignee: base.assignee, isPinned: base.isPinned, reminderMinutes: base.reminderMinutes, reminder2Minutes: base.reminder2Minutes, remindAtDeparture: base.remindAtDeparture, location: base.location, travelMinutes: base.travelMinutes, travelMode: base.travelMode, invitees: base.invitees, attachment: base.attachment, isPrivate: base.isPrivate, isExpense: false, updatedAt: nowTs };
+    if (base.isPrivate && base.ownerUid) localItem.ownerUid = base.ownerUid;
+    LocalPendingStore.add(localItem);
+    window.activities.unshift(localItem);
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.createActivity) {
+        window.webkit.messageHandlers.createActivity.postMessage({
+            title: base.title, date: targetDate, endDate: targetEndDate, time: base.time, assignee: base.assignee, category: base.category,
+            isExpense: false, amount: 0.0,
+            reminderMinutes: base.reminderMinutes, reminder2Minutes: base.reminder2Minutes, remindAtDeparture: base.remindAtDeparture,
+            location: base.location, travelMinutes: base.travelMinutes, travelMode: base.travelMode, invitees: base.invitees,
+            repeatFrequency: "none", repeatCount: 1
+        });
+    }
+    if (!navigator.onLine) {
+        OfflineQueue.push({ type: "CREATE", tempId, path: `family_calendar_activities/${tempId}`, data: payload });
+        return;
+    }
+    try {
+        if (window.fbDb && window.fbRef) {
+            const newRef = window.fbPush(window.fbRef(window.fbDb, "family_calendar_activities"));
+            await window.fbSet(newRef, payload);
+            reconcileActivityId(tempId, newRef.key);
+        }
+    } catch (e) {
+        OfflineQueue.push({ type: "UPDATE", path: `family_calendar_activities/${tempId}`, data: payload });
+    }
+}
+
 // ─── 刪除行程 ───
 async function deleteEventItem(id) {
     if (isGuest) return;
@@ -2373,6 +2487,8 @@ function openEditGeneralItem(id) {
         document.getElementById('formEventTravelMinutes').value = String(item.travelMinutes || 0);
         document.getElementById('formEventTravelMode').value = item.travelMode || "";
         document.getElementById('formEventInvitees').value = (item.invitees || []).join(', ');
+        document.querySelectorAll('.weekday-toggle').forEach(b => b.classList.remove('selected'));
+        document.getElementById('formEventWeekCount').value = "4";
         updateDepartureHint();
         
         currentAttachmentData = item.attachment || null;
@@ -2387,6 +2503,15 @@ function openEditGeneralItem(id) {
         document.getElementById('eventFormFields').style.display = 'block';
         document.getElementById('eventModal').style.display = 'flex';
     }
+}
+
+// ─── 複製活動：用舊活動嘅資料開新表單，改個日期就得 ───
+function duplicateActivity(id) {
+    openEditGeneralItem(id);
+    document.getElementById('editItemKey').value = "";
+    document.getElementById('editItemUpdatedAt').value = "0";
+    document.getElementById('modalFormTitle').innerText = "📋 複製活動（儲存後會變成新活動）";
+    document.getElementById('formEventWeekCount').value = "4";
 }
 
 // ─── 廣東話語音聽寫 ───
@@ -2744,6 +2869,7 @@ function renderAgenda() {
             <div class="row-actions-group">
                 ${canDiscuss ? `<button class="btn-edit-link" onclick="openCommentsModal('${item.id}')">💬 留言</button>` : ''}
                 ${(item.invitees && item.invitees.length > 0) ? `<button class="btn-edit-link" onclick="sendInvite('${item.id}')">✉️ 邀請</button>` : ''}
+                ${!item.isExpense ? `<button class="btn-edit-link" onclick="duplicateActivity('${item.id}')">📋 複製</button>` : ''}
                 <button class="btn-edit-link" onclick="openEditGeneralItem('${item.id}')">修改</button>
                 <button class="btn-delete-link" onclick="deleteEventItem('${item.id}')">刪除</button>
             </div>
@@ -2838,6 +2964,8 @@ function openAddModal(mode) {
     document.getElementById('formEventReminderCustom').value = "";
     document.getElementById('formEventReminder2').value = "0";
     document.getElementById('formEventDepartReminder').checked = false;
+    document.querySelectorAll('.weekday-toggle').forEach(b => b.classList.remove('selected'));
+    document.getElementById('formEventWeekCount').value = "4";
     updateDepartureHint();
     document.getElementById('nativeEventDate').value = selectedDateStr;
     document.getElementById('nativeEventTime').value = "09:00";
