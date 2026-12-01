@@ -977,6 +977,9 @@ async function resolveMemberIdentity(user) {
                           let decryptedJsonStr = "";
                           if (item.encrypted && typeof item.encrypted === 'object' && item.encrypted.is_ecdh) {
                               decryptedJsonStr = await window.MemberE2EE.decryptWithPrivateKey(item.encrypted);
+                          } else if (item.encrypted && typeof item.encrypted === 'object' && item.encrypted.is_encrypted) {
+                              // 舊版後備：私人信封用共用 key 加密（對方當時未有公鑰）
+                              decryptedJsonStr = await window.E2EE.decrypt(item.encrypted);
                           } else if (typeof item.encrypted === 'string') {
                               decryptedJsonStr = item.encrypted;
                           }
@@ -1672,7 +1675,7 @@ const MemberE2EE = {
                 if (legacy.exists()) pubKeyJwk = legacy.val();
             }
         }
-        if (!pubKeyJwk) return await E2EE.encrypt(text);
+        if (!pubKeyJwk) return await E2EE.encryptLegacy(text);
 
         const targetPubKey = await crypto.subtle.importKey("jwk", pubKeyJwk, { name: "ECDH", namedCurve: "P-256" }, false, []);
         const ephemPair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
@@ -1707,10 +1710,15 @@ const MemberE2EE = {
 };
 window.MemberE2EE = MemberE2EE;
 
-// ─── 全家共用 E2EE 引擎 ───
+// ─── 全家共用標題：新活動寫明文，舊標題用舊 key 唯讀解密 ───
+// 2026-12-01 起，一般活動標題不再假裝加密：舊版將標題用寫死喺檔案入面嘅
+// passphrase 加密，任何人攞到呢個檔案都解得開，唔係真正加密。新活動直接寫明文，
+// 讀取嗰陣：字串就直接用，舊版密文物件就用下面嘅舊 key 解。私人活動唔受影響，
+// 繼續用 MemberE2EE（ECDH）加密。
 const E2EE = {
     cachedKey: null,
     async getKey() {
+        // 舊 key，只用嚟讀 2026-12-01 之前寫入嘅舊標題，唔再用嚟加密新嘢。
         if (this.cachedKey) return this.cachedKey;
         const enc = new TextEncoder();
         const baseKey = await crypto.subtle.importKey("raw", enc.encode("Lohas_Family_Vault_Passphrase_2026"), { name: "PBKDF2" }, false, ["deriveKey"]);
@@ -1718,6 +1726,11 @@ const E2EE = {
         return this.cachedKey;
     },
     async encrypt(text) {
+        // 新活動：標題寫明文，唔再加密。
+        return String(text || "");
+    },
+    async encryptLegacy(text) {
+        // 淨係俾 MemberE2EE 嘅後備路徑用（對方未有公鑰嗰陣，私人信封先用舊 key 頂住）。
         if (!text) return "";
         try {
             const key = await this.getKey();
