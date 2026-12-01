@@ -866,6 +866,27 @@ header {
       console.warn("Apple Redirect 認證未完成或已取消:", err);
   });
 
+// 將 Firebase ID Token 傳俾 Swift，等 Swift 嘅 REST 同步可以帶 ?auth=<token>
+// （見 FamilyWebView.swift 嘅 "authToken" handler）
+window.sendAuthTokenToNative = async function() {
+    try {
+        const user = window.fbAuth && window.fbAuth.currentUser;
+        if (!user) return;
+        const token = await user.getIdToken();
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.authToken) {
+            window.webkit.messageHandlers.authToken.postMessage({ token: token });
+        }
+    } catch (e) {
+        console.warn("[AuthToken] 傳 ID Token 去 Swift 失敗:", e);
+    }
+};
+
+window.clearNativeAuthToken = function() {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.authToken) {
+        window.webkit.messageHandlers.authToken.postMessage({ token: "" });
+    }
+};
+
   onAuthStateChanged(auth, async (user) => {
       if (user) {
           const email = (user.email || "").toLowerCase();
@@ -879,8 +900,10 @@ header {
           if (window.applyLoginState) await window.applyLoginState(memberName);
           window.startFirebaseSync();
           window.initMemoryInsightsSync();
+          window.sendAuthTokenToNative();
       } else {
           if (window.renderGuestState) window.renderGuestState();
+          window.clearNativeAuthToken();
       }
   });
 
