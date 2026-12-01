@@ -997,6 +997,13 @@ async function resolveMemberIdentity(user) {
                               amount: inner.amount || 0,
                               isPinned: !!inner.isPinned,
                               attachment: inner.attachment || null,
+                              location: inner.location || "",
+                              travelMinutes: inner.travelMinutes || 0,
+                              travelMode: inner.travelMode || "",
+                              invitees: inner.invitees || [],
+                              reminderMinutes: inner.reminderMinutes ?? 15,
+                              reminder2Minutes: inner.reminder2Minutes || 0,
+                              remindAtDeparture: !!inner.remindAtDeparture,
                               isPrivate: true,
                               ownerUid: item.ownerUid || "",
                               updatedAt: item.updatedAt || 0
@@ -1018,6 +1025,13 @@ async function resolveMemberIdentity(user) {
                           amount: item.amount || 0,
                           isPinned: !!item.isPinned,
                           attachment: item.attachment || null,
+                          location: item.location || "",
+                          travelMinutes: item.travelMinutes || 0,
+                          travelMode: item.travelMode || "",
+                          invitees: item.invitees || [],
+                          reminderMinutes: item.reminderMinutes ?? 15,
+                          reminder2Minutes: item.reminder2Minutes || 0,
+                          remindAtDeparture: !!item.remindAtDeparture,
                           isPrivate: false,
                           ownerUid: item.ownerUid || "",
                           updatedAt: item.updatedAt || 0
@@ -1200,13 +1214,38 @@ async function resolveMemberIdentity(user) {
         </div>
 
         <div id="eventFormFields">
-            <label class="form-label">活動名稱 / 地點：</label>
+            <label class="form-label">活動名稱：</label>
             <input type="text" id="formEventTitle" class="form-input" placeholder="例如：西貢露營、長者覆診">
+
+            <label class="form-label">📍 地點：</label>
+            <input type="text" id="formEventLocation" class="form-input" placeholder="例如：西貢海下灣、仁安醫院 3 樓">
+
+            <div style="display:flex; gap:8px;">
+                <div style="flex:1;">
+                    <label class="form-label">🚗 交通時間（分鐘）：</label>
+                    <input type="number" id="formEventTravelMinutes" class="form-input" value="0" min="0" max="600" onchange="updateDepartureHint()">
+                </div>
+                <div style="flex:1;">
+                    <label class="form-label">交通方式：</label>
+                    <select id="formEventTravelMode" class="form-input">
+                        <option value="">—</option>
+                        <option value="步行">🚶 步行</option>
+                        <option value="巴士">🚌 巴士</option>
+                        <option value="地鐵">🚇 地鐵</option>
+                        <option value="駕車">🚗 駕車</option>
+                        <option value="的士">🚕 的士</option>
+                    </select>
+                </div>
+            </div>
+            <div id="departureHint" style="font-size:12px; color:var(--oasis-primary); font-weight:600; margin:2px 0 4px; display:none;"></div>
+
+            <label class="form-label">✉️ 邀請賓客（電郵，逗號分隔）：</label>
+            <input type="text" id="formEventInvitees" class="form-input" placeholder="例如：friend@example.com, family@example.com">
 
             <label class="form-label">📅 開始日期與時間：</label>
             <div class="native-picker-row">
                 <input type="date" id="nativeEventDate" onchange="handleStartDateChange(this.value)">
-                <input type="time" id="nativeEventTime" value="09:00">
+                <input type="time" id="nativeEventTime" value="09:00" onchange="updateDepartureHint()">
             </div>
 
             <!-- 🌟 橫跨多日切換 -->
@@ -1240,11 +1279,35 @@ async function resolveMemberIdentity(user) {
             <!-- 🔔 提醒通知設定 -->
             <label class="form-label">🔔 活動前提醒通知：</label>
             <select id="formEventReminder" class="form-input">
-                <option value="15">提早 15 分鐘</option>
-                <option value="30">提早 30 分鐘</option>
-                <option value="60">提早 1 小時</option>
                 <option value="0">不提醒</option>
+                <option value="5">提早 5 分鐘</option>
+                <option value="10">提早 10 分鐘</option>
+                <option value="15" selected>提早 15 分鐘</option>
+                <option value="30">提早 30 分鐘</option>
+                <option value="45">提早 45 分鐘</option>
+                <option value="60">提早 1 小時</option>
+                <option value="90">提早 1.5 小時</option>
+                <option value="120">提早 2 小時</option>
+                <option value="180">提早 3 小時</option>
+                <option value="1440">提早 1 日</option>
+                <option value="-1">自訂分鐘…</option>
             </select>
+            <div style="display:flex; gap:8px; margin-top:6px;">
+                <input type="number" id="formEventReminderCustom" class="form-input" placeholder="自訂分鐘（有填即用）" min="1" max="10080" style="flex:1;">
+                <select id="formEventReminder2" class="form-input" style="flex:1;">
+                    <option value="0">冇第二次提醒</option>
+                    <option value="5">再提早 5 分鐘</option>
+                    <option value="10">再提早 10 分鐘</option>
+                    <option value="15">再提早 15 分鐘</option>
+                    <option value="30">再提早 30 分鐘</option>
+                    <option value="60">再提早 1 小時</option>
+                    <option value="1440">再提早 1 日</option>
+                </select>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; margin-top:6px;">
+                <input type="checkbox" id="formEventDepartReminder" style="width:16px; height:16px; accent-color:var(--oasis-primary);">
+                <span style="font-size:13px;">出發時間再提一次（要有交通時間先有用）</span>
+            </div>
 
             <!-- 📌 置頂重要行程 -->
             <div style="display:flex; align-items:center; justify-content:space-between; margin:8px 0; background:rgba(255,149,0,0.06); padding:8px 12px; border-radius:10px; border:1px solid rgba(255,149,0,0.2);">
@@ -1285,6 +1348,19 @@ async function resolveMemberIdentity(user) {
             <div id="attachmentPreviewName" style="font-size:11px; color:var(--oasis-primary); font-weight:600; margin-top:2px; display:none;"></div>
 
             <button id="modalSubmitBtn" class="submit-btn-block" onclick="saveEvent()">確認儲存並同步</button>
+        </div>
+    </div>
+</div>
+
+<!-- 💬 活動留言彈窗 -->
+<div id="commentsModal" class="popup-overlay" onclick="if(event.target===this)closeCommentsModal()">
+    <div class="popup-card">
+        <button class="popup-close-x" onclick="closeCommentsModal()">&times;</button>
+        <h3 id="commentsModalTitle" style="margin:0 0 8px; font-size:17px;">💬 留言</h3>
+        <div id="commentsList" style="max-height:50vh; overflow-y:auto; margin-bottom:10px;"></div>
+        <div style="display:flex; gap:8px;">
+            <input type="text" id="commentInput" class="form-input" placeholder="講句嘢…" style="flex:1;" onkeydown="if(event.key==='Enter')sendComment()">
+            <button class="submit-btn-block" style="width:auto; padding:8px 16px;" onclick="sendComment()">傳送</button>
         </div>
     </div>
 </div>
@@ -1916,7 +1992,15 @@ async function saveEvent() {
     const assignee = document.getElementById('formEventAssignee').value;
     const isPinned = document.getElementById('formEventPin').checked;
     const isPrivate = document.getElementById('formEventVisibility').value === "private";
-    const reminderMinutes = parseInt(document.getElementById('formEventReminder').value, 10);
+    const location = document.getElementById('formEventLocation').value.trim();
+    const travelMinutes = Math.max(0, parseInt(document.getElementById('formEventTravelMinutes').value, 10) || 0);
+    const travelMode = document.getElementById('formEventTravelMode').value;
+    const invitees = document.getElementById('formEventInvitees').value.split(',').map(s => s.trim()).filter(s => s.includes('@'));
+    const reminderSel = parseInt(document.getElementById('formEventReminder').value, 10);
+    const reminderCustom = parseInt(document.getElementById('formEventReminderCustom').value, 10);
+    const reminderMinutes = (reminderCustom > 0) ? reminderCustom : (reminderSel === -1 ? 15 : reminderSel);
+    const reminder2Minutes = parseInt(document.getElementById('formEventReminder2').value, 10) || 0;
+    const remindAtDeparture = document.getElementById('formEventDepartReminder').checked;
     const repeatFrequency = document.getElementById('formEventRecurrence').value;
     const repeatCount = parseInt(document.getElementById('formEventRepeatCount').value, 10) || 1;
     const editKey = document.getElementById('editItemKey').value;
@@ -1930,17 +2014,17 @@ async function saveEvent() {
     let ownerUid = "";
 
     if (isPrivate) {
-        const privateEnvelope = { title, date, endDate, time, category, assignee, isPinned, reminderMinutes, attachment: currentAttachmentData, isExpense: false };
+        const privateEnvelope = { title, date, endDate, time, category, assignee, isPinned, reminderMinutes, reminder2Minutes, remindAtDeparture, location, travelMinutes, travelMode, invitees, attachment: currentAttachmentData, isExpense: false };
         const encrypted = await MemberE2EE.encryptWithPublicKey(JSON.stringify(privateEnvelope), assignee);
         const dir = await window.ensureMemberDirectory();
         ownerUid = (dir.byName[assignee] && dir.byName[assignee].uid) || "";
         payload = { encrypted, isPrivate: true, owner: assignee, ownerUid: ownerUid, updatedAt: nowTs };
     } else {
         const cipherTitle = await E2EE.encrypt(title);
-        payload = { title: cipherTitle, date, endDate: endDate || null, time, category, assignee, isPinned, reminderMinutes, attachment: currentAttachmentData, isPrivate: false, isExpense: false, updatedAt: nowTs };
+        payload = { title: cipherTitle, date, endDate: endDate || null, time, category, assignee, isPinned, reminderMinutes, reminder2Minutes, remindAtDeparture, location, travelMinutes, travelMode, invitees, attachment: currentAttachmentData, isPrivate: false, isExpense: false, updatedAt: nowTs };
     }
 
-    const localItem = { id: tempId, title, date, endDate: endDate || null, time, category, assignee, isPinned, reminderMinutes, attachment: currentAttachmentData, isPrivate, isExpense: false, updatedAt: nowTs };
+    const localItem = { id: tempId, title, date, endDate: endDate || null, time, category, assignee, isPinned, reminderMinutes, reminder2Minutes, remindAtDeparture, location, travelMinutes, travelMode, invitees, attachment: currentAttachmentData, isPrivate, isExpense: false, updatedAt: nowTs };
     if (isPrivate && ownerUid) localItem.ownerUid = ownerUid;
 
     if (!editKey || editKey.startsWith("local_")) LocalPendingStore.add(localItem);
@@ -1964,7 +2048,9 @@ async function saveEvent() {
         window.webkit.messageHandlers.createActivity.postMessage({
             title, date, endDate, time, assignee, category,
             isExpense: false, amount: 0.0,
-            reminderMinutes, repeatFrequency, repeatCount
+            reminderMinutes, reminder2Minutes, remindAtDeparture,
+            location, travelMinutes, travelMode, invitees,
+            repeatFrequency, repeatCount
         });
     }
 
@@ -2093,6 +2179,144 @@ async function executeAINaturalInput() {
     await HIG.alert("行程已排定", `已安排：【${targetDate} ${targetTime}】${cleanTitle} ${isPinned ? '📌 [已置頂]' : ''}`);
 }
 
+// ─── 地點、交通、提醒小幫手 ───
+const REMINDER_PRESETS = [0, 5, 10, 15, 30, 45, 60, 90, 120, 180, 1440];
+function setReminderField(val) {
+    const v = (val === undefined || val === null) ? 15 : val;
+    const sel = document.getElementById('formEventReminder');
+    const custom = document.getElementById('formEventReminderCustom');
+    if (REMINDER_PRESETS.includes(v)) { sel.value = String(v); custom.value = ""; }
+    else { sel.value = "-1"; custom.value = String(v); }
+}
+function departureTimeStr(dateStr, timeStr, travelMinutes) {
+    if (!travelMinutes || !timeStr) return "";
+    const parts = String(timeStr).split(':');
+    let mins = (parseInt(parts[0], 10) || 0) * 60 + (parseInt(parts[1], 10) || 0) - travelMinutes;
+    let prefix = "";
+    if (mins < 0) { mins += 1440; prefix = "前一日 "; }
+    return prefix + String(Math.floor(mins / 60)).padStart(2, '0') + ":" + String(mins % 60).padStart(2, '0');
+}
+function updateDepartureHint() {
+    const hint = document.getElementById('departureHint');
+    if (!hint) return;
+    const mins = parseInt(document.getElementById('formEventTravelMinutes').value, 10) || 0;
+    const time = document.getElementById('nativeEventTime').value || "09:00";
+    const date = document.getElementById('nativeEventDate').value;
+    if (mins > 0 && date && time) {
+        hint.style.display = 'block';
+        hint.innerText = `🚗 記得 ${departureTimeStr(date, time, mins)} 出發（${date} ${time} 開始，車程 ${mins} 分鐘）`;
+    } else { hint.style.display = 'none'; }
+}
+function mapsSearchUrl(location) {
+    return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(location);
+}
+function mapsDirectionsUrl(location) {
+    return "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(location);
+}
+
+// ─── 活動留言 ───
+let commentsListenerOff = null;
+let commentsCurrentActId = null;
+function openCommentsModal(actId) {
+    const item = (window.activities || []).find(a => a && a.id === actId);
+    if (!item) return;
+    commentsCurrentActId = actId;
+    document.getElementById('commentsModalTitle').textContent = "💬 留言 — " + (item.title || '活動');
+    document.getElementById('commentsList').innerHTML = "<div style='font-size:13px; color:var(--apple-text-secondary);'>載入中…</div>";
+    document.getElementById('commentInput').value = "";
+    document.getElementById('commentsModal').style.display = 'flex';
+    startCommentsListener(actId);
+}
+function closeCommentsModal() {
+    document.getElementById('commentsModal').style.display = 'none';
+    commentsCurrentActId = null;
+    if (commentsListenerOff) { try { commentsListenerOff(); } catch (e) {} commentsListenerOff = null; }
+}
+function startCommentsListener(actId) {
+    if (commentsListenerOff) { try { commentsListenerOff(); } catch (e) {} commentsListenerOff = null; }
+    if (!window.fbDb || !window.fbRef || !window.fbOnValue) return;
+    const ref = window.fbRef(window.fbDb, "family_activity_comments/" + actId);
+    commentsListenerOff = window.fbOnValue(ref, (snapshot) => {
+        renderCommentsList(actId, snapshot.val() || {});
+    }, (err) => {
+        document.getElementById('commentsList').innerHTML = "<div style='font-size:13px; color:var(--apple-text-secondary);'>未能載入留言（可能冇權限）。</div>";
+    });
+}
+function renderCommentsList(actId, data) {
+    const listEl = document.getElementById('commentsList');
+    if (!listEl || commentsCurrentActId !== actId) return;
+    const arr = Object.keys(data || {}).map(k => ({ id: k, ...data[k] })).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    if (arr.length === 0) { listEl.innerHTML = "<div style='font-size:13px; color:var(--apple-text-secondary);'>暫時未有留言，講第一句啦。</div>"; return; }
+    listEl.innerHTML = arr.map(c => {
+        const when = c.createdAt ? new Date(c.createdAt).toLocaleString('zh-HK', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : "";
+        const canDelete = (c.authorUid && c.authorUid === currentUid) || currentUserRole === 'admin';
+        return `<div style="padding:8px 10px; border:1px solid var(--apple-border); border-radius:10px; margin-bottom:8px;">
+            <div style="font-size:12px; font-weight:700;">${escapeHtml(c.authorName || '成員')} <span style="font-weight:400; color:var(--apple-text-secondary);">${when}</span>
+            ${canDelete ? `<button class="btn-delete-link" style="float:right;" onclick="deleteComment('${actId}', '${c.id}')">刪除</button>` : ""}</div>
+            <div style="font-size:14px; margin-top:4px; white-space:pre-wrap;">${escapeHtml(c.text || '')}</div>
+        </div>`;
+    }).join('');
+}
+async function sendComment() {
+    if (isGuest || !commentsCurrentActId) return;
+    const input = document.getElementById('commentInput');
+    const text = input.value.trim();
+    if (!text) return;
+    if (!window.fbDb || !window.fbRef || !window.fbPush || !window.fbSet) return;
+    const ref = window.fbPush(window.fbRef(window.fbDb, "family_activity_comments/" + commentsCurrentActId));
+    await window.fbSet(ref, { authorUid: currentUid, authorName: currentUser, text: text, createdAt: Date.now() });
+    input.value = "";
+}
+async function deleteComment(actId, commentId) {
+    if (!window.fbDb || !window.fbRef || !window.fbRemove) return;
+    if (!await HIG.confirm("刪除留言", "確定刪除呢則留言？")) return;
+    await window.fbRemove(window.fbRef(window.fbDb, `family_activity_comments/${actId}/${commentId}`));
+}
+
+// ─── 邀請：ICS + 電郵 ───
+function icsDateTime(dateStr, timeStr) {
+    const p = String(dateStr || '').split('-');
+    const t = String(timeStr || '09:00').split(':');
+    return `${p[0]}${p[1]}${p[2]}T${String(t[0]).padStart(2, '0')}${String(t[1]).padStart(2, '0')}00`;
+}
+function icsEndDateTime(dateStr, timeStr) {
+    const d = new Date(`${dateStr}T${timeStr || '09:00'}:00`);
+    d.setMinutes(d.getMinutes() + 60);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}T${p(d.getHours())}${p(d.getMinutes())}00`;
+}
+function downloadICS(item) {
+    const endDate = (item.endDate && item.endDate !== item.date) ? item.endDate : item.date;
+    const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//FamilyOS//HK//EN", "BEGIN:VEVENT",
+        "UID:" + item.id + "@familyos",
+        "DTSTART:" + icsDateTime(item.date, item.time),
+        "DTEND:" + icsEndDateTime(endDate, item.time),
+        "SUMMARY:" + String(item.title || '活動').replace(/\n/g, ' '),
+        "LOCATION:" + String(item.location || '').replace(/\n/g, ' '),
+        "DESCRIPTION:負責人：" + (item.assignee || '') + (item.invitees && item.invitees.length ? "；已邀請：" + item.invitees.join(', ') : ''),
+        "END:VEVENT", "END:VCALENDAR"];
+    const blob = new Blob([lines.join("\r\n")], { type: 'text/calendar;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `FamilyOS_${item.date}_${(item.title || 'event').slice(0, 20)}.ics`;
+    a.click();
+}
+function sendInvite(actId) {
+    const item = (window.activities || []).find(a => a && a.id === actId);
+    if (!item) return;
+    const to = (item.invitees || []).join(',');
+    if (!to) return HIG.alert("提示", "呢個活動未有邀請賓客電郵，請先喺「修改」入面加入。");
+    const subject = encodeURIComponent("邀請：" + (item.title || '家庭活動') + "（" + item.date + " " + (item.time || '') + "）");
+    const body = encodeURIComponent(
+        "你好，邀請你參加家庭活動：\n\n" +
+        "活動：" + (item.title || '') + "\n日期：" + item.date + " " + (item.time || '') + "\n" +
+        (item.location ? "地點：" + item.location + "\n地圖：" + mapsDirectionsUrl(item.location) + "\n" : "") +
+        (item.travelMinutes ? "交通時間約 " + item.travelMinutes + " 分鐘（" + (item.travelMode || '') + "）\n" : "") +
+        "\n— 麟李家庭智慧管理系統");
+    downloadICS(item);
+    window.location.href = `mailto:${to}?subject=${subject}&body=${body}`;
+}
+
 // ─── 刪除行程 ───
 async function deleteEventItem(id) {
     if (isGuest) return;
@@ -2110,7 +2334,10 @@ async function deleteEventItem(id) {
 
     showUndoToast(getSafeTitle(item.title), item, async () => {
         if (!id.startsWith("local_") && !id.startsWith("exp_")) {
-            if (window.fbDb && window.fbRef) await window.fbRemove(window.fbRef(window.fbDb, `family_calendar_activities/${id}`));
+            if (window.fbDb && window.fbRef) {
+                await window.fbRemove(window.fbRef(window.fbDb, `family_calendar_activities/${id}`));
+                await window.fbRemove(window.fbRef(window.fbDb, `family_activity_comments/${id}`));
+            }
         }
         window.pendingDeletedIds.delete(id);
     });
@@ -2136,10 +2363,17 @@ function openEditGeneralItem(id) {
 
         document.getElementById('nativeEventTime').value = item.time || "09:00";
         document.getElementById('formEventPin').checked = !!item.isPinned;
-        document.getElementById('formEventReminder').value = String(item.reminderMinutes !== undefined ? item.reminderMinutes : 15);
+        setReminderField(item.reminderMinutes);
+        document.getElementById('formEventReminder2').value = String(item.reminder2Minutes || 0);
+        document.getElementById('formEventDepartReminder').checked = !!item.remindAtDeparture;
         document.getElementById('formEventVisibility').value = item.isPrivate ? "private" : "public";
         document.getElementById('formEventCategory').value = item.category || "家庭";
         document.getElementById('formEventAssignee').value = item.assignee || "全員";
+        document.getElementById('formEventLocation').value = item.location || "";
+        document.getElementById('formEventTravelMinutes').value = String(item.travelMinutes || 0);
+        document.getElementById('formEventTravelMode').value = item.travelMode || "";
+        document.getElementById('formEventInvitees').value = (item.invitees || []).join(', ');
+        updateDepartureHint();
         
         currentAttachmentData = item.attachment || null;
         const previewEl = document.getElementById('attachmentPreviewName');
@@ -2502,8 +2736,14 @@ function renderAgenda() {
         const isMulti = item.endDate && item.endDate !== item.date;
         const dateDesc = isMulti ? `${item.date} 至 ${item.endDate}` : item.date;
 
+        const locationHtml = item.location ? `<a class="tag-pill" href="${mapsSearchUrl(item.location)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">📍 ${escapeHtml(item.location)}</a>` : '';
+        const travelHtml = (item.travelMinutes > 0) ? `<span class="tag-pill">🚗 ${escapeHtml(item.travelMode || '交通')} ${item.travelMinutes} 分鐘 · ${departureTimeStr(item.date, item.time, item.travelMinutes)} 出發</span>` : '';
+        const inviteHtml = (item.invitees && item.invitees.length > 0) ? `<span class="tag-pill">✉️ 已邀請 ${item.invitees.length} 位</span>` : '';
+        const canDiscuss = !isGuest && item.id && !String(item.id).startsWith('local_') && !String(item.id).startsWith('exp_');
         const actionButtonsHtml = isGuest ? '' : `
             <div class="row-actions-group">
+                ${canDiscuss ? `<button class="btn-edit-link" onclick="openCommentsModal('${item.id}')">💬 留言</button>` : ''}
+                ${(item.invitees && item.invitees.length > 0) ? `<button class="btn-edit-link" onclick="sendInvite('${item.id}')">✉️ 邀請</button>` : ''}
                 <button class="btn-edit-link" onclick="openEditGeneralItem('${item.id}')">修改</button>
                 <button class="btn-delete-link" onclick="deleteEventItem('${item.id}')">刪除</button>
             </div>
@@ -2521,6 +2761,7 @@ function renderAgenda() {
                         <span class="assignee-chip" style="background:${theme.bg}; color:${theme.color}; border:1px solid ${theme.border};">${theme.icon} ${item.assignee}</span>
                         <span class="tag-pill">${item.category || '家庭'}</span>
                         <span class="tag-pill">${dateDesc}</span>
+                        ${locationHtml}${travelHtml}${inviteHtml}
                         ${attachmentHtml}
                     </div>
                 </div>
@@ -2590,6 +2831,14 @@ function openAddModal(mode) {
     document.getElementById('attachmentPreviewName').style.display = "none";
     document.getElementById('formEventAttachmentInput').value = "";
     document.getElementById('formEventTitle').value = "";
+    document.getElementById('formEventLocation').value = "";
+    document.getElementById('formEventTravelMinutes').value = "0";
+    document.getElementById('formEventTravelMode').value = "";
+    document.getElementById('formEventInvitees').value = "";
+    document.getElementById('formEventReminderCustom').value = "";
+    document.getElementById('formEventReminder2').value = "0";
+    document.getElementById('formEventDepartReminder').checked = false;
+    updateDepartureHint();
     document.getElementById('nativeEventDate').value = selectedDateStr;
     document.getElementById('nativeEventTime').value = "09:00";
     document.getElementById('loginGateSection').style.display = isGuest ? 'block' : 'none';
