@@ -858,9 +858,13 @@ header {
   getRedirectResult(auth).then(async (result) => {
       if (result && result.user) {
           const user = result.user;
-          const displayName = user.displayName || user.email?.split('@')[0] || "鐵";
-          if (window.applyLoginState) await window.applyLoginState(displayName);
-          if (window.promptAndUnlockMemberKey) await window.promptAndUnlockMemberKey(displayName);
+          const identity = await resolveMemberIdentity(user);
+          if (identity.approved && identity.name) {
+              currentUid = user.uid;
+              currentUserRole = identity.role;
+              if (window.applyLoginState) await window.applyLoginState(identity.name);
+              if (window.promptAndUnlockMemberKey) await window.promptAndUnlockMemberKey(identity.name);
+          }
       }
   }).catch((err) => {
       console.warn("Apple Redirect 認證未完成或已取消:", err);
@@ -887,21 +891,62 @@ window.clearNativeAuthToken = function() {
     }
 };
 
+// ─── 成員目錄（名 ↔ UID）與身份核實 ───
+// 身份唯一來源係 Firebase Auth + members/<uid>，唔再靠 email 關鍵字、displayName 或者 localStorage。
+let memberDirectoryPromise = null;
+
+window.ensureMemberDirectory = function() {
+    if (memberDirectoryPromise) return memberDirectoryPromise;
+    memberDirectoryPromise = (async () => {
+        const dir = { byName: {}, byUid: {} };
+        try {
+            const snap = await window.fbGet(window.fbRef(window.fbDb, "members"));
+            const val = snap.val() || {};
+            for (const uid in val) {
+                const rec = val[uid] || {};
+                const nm = rec.displayName || rec.name || "";
+                if (!nm) continue;
+                dir.byUid[uid] = { uid: uid, name: nm, role: rec.role || "member", approved: rec.approved === true };
+                dir.byName[nm] = dir.byUid[uid];
+            }
+        } catch (e) { console.warn("[Members] 讀成員目錄失敗:", e); }
+        return dir;
+    })();
+    return memberDirectoryPromise;
+};
+
+async function resolveMemberIdentity(user) {
+    try {
+        const snap = await window.fbGet(window.fbRef(window.fbDb, "members/" + user.uid));
+        const rec = snap.val();
+        if (!rec) return { name: "", role: "", approved: false };
+        return { name: rec.displayName || rec.name || "", role: rec.role || "member", approved: rec.approved === true };
+    } catch (e) {
+        console.warn("[Members] 核實身份失敗:", e);
+        return { name: "", role: "", approved: false };
+    }
+}
+
   onAuthStateChanged(auth, async (user) => {
       if (user) {
-          const email = (user.email || "").toLowerCase();
-          let memberName = user.displayName || "鐵";
-          if (email.includes("daddy")) memberName = "Daddy";
-          else if (email.includes("mummy")) memberName = "Mummy";
-          else if (email.includes("jolie")) memberName = "Jolie";
-          else if (email.includes("leisel")) memberName = "熹";
-          else if (email.includes("karis")) memberName = "蓓";
-
-          if (window.applyLoginState) await window.applyLoginState(memberName);
+          const identity = await resolveMemberIdentity(user);
+          if (!identity.approved || !identity.name) {
+              console.warn("[Auth] 帳戶未獲授權，登出");
+              try { await signOut(auth); } catch (e) {}
+              if (window.renderGuestState) window.renderGuestState();
+              if (typeof HIG !== "undefined") HIG.alert("未獲授權", "呢個帳戶未獲授權使用家庭日曆，請聯絡管理員。");
+              return;
+          }
+          currentUid = user.uid;
+          currentUserRole = identity.role;
+          window.ensureMemberDirectory();
+          if (window.applyLoginState) await window.applyLoginState(identity.name);
           window.startFirebaseSync();
           window.initMemoryInsightsSync();
           window.sendAuthTokenToNative();
       } else {
+          currentUid = "";
+          currentUserRole = "";
           if (window.renderGuestState) window.renderGuestState();
           window.clearNativeAuthToken();
       }
@@ -921,7 +966,10 @@ window.clearNativeAuthToken = function() {
                   if (!item) continue;
 
                   if (item.isPrivate) {
-                      if (!currentUser || (item.owner !== currentUser && item.assignee !== currentUser)) continue;
+                      const visibleByUid = item.ownerUid ? item.ownerUid === currentUid : null;
+                      const visibleByName = item.owner === currentUser || item.assignee === currentUser;
+                      const visible = visibleByUid !== null ? visibleByUid : visibleByName;
+                      if (!currentUser || !visible) continue;
                       try {
                           let decryptedJsonStr = "";
                           if (item.encrypted && typeof item.encrypted === 'object' && item.encrypted.is_ecdh) {
@@ -950,6 +998,7 @@ window.clearNativeAuthToken = function() {
                               isPinned: !!inner.isPinned,
                               attachment: inner.attachment || null,
                               isPrivate: true,
+                              ownerUid: item.ownerUid || "",
                               updatedAt: item.updatedAt || 0
                           });
                       } catch (err) {
@@ -970,6 +1019,7 @@ window.clearNativeAuthToken = function() {
                           isPinned: !!item.isPinned,
                           attachment: item.attachment || null,
                           isPrivate: false,
+                          ownerUid: item.ownerUid || "",
                           updatedAt: item.updatedAt || 0
                       });
                   }
@@ -978,7 +1028,7 @@ window.clearNativeAuthToken = function() {
 
           const pendingLocalItems = window.LocalPendingStore ? window.LocalPendingStore.getAll() : [];
           window.activities = [...pendingLocalItems, ...cloudList];
-          localStorage.setItem('family_cached_activities', JSON.stringify(window.activities));
+          cacheActivities(window.activities);
 
           if (window.renderCalendar) window.renderCalendar();
           if (window.renderAgenda) window.renderAgenda();
@@ -1477,7 +1527,14 @@ const MemberE2EE = {
             });
 
             if (window.fbDb && window.fbRef && window.fbSet) {
-                await window.fbSet(window.fbRef(window.fbDb, `family_public_keys/${memberName}`), exportedPubKey);
+                // 公鑰用 UID 做 key（Rules 2a 只准寫自己 UID 嗰筆）
+                const dir = await window.ensureMemberDirectory();
+                const myUid = (dir.byName[memberName] && dir.byName[memberName].uid) || (window.fbAuth && window.fbAuth.currentUser ? window.fbAuth.currentUser.uid : "");
+                if (myUid) {
+                    await window.fbSet(window.fbRef(window.fbDb, `family_public_keys/${myUid}`), exportedPubKey);
+                } else {
+                    console.warn("[MemberE2EE] 搵唔到 UID，公鑰未發佈");
+                }
             }
             this.activePrivateKey = keyPair.privateKey;
             return true;
@@ -1500,8 +1557,17 @@ const MemberE2EE = {
         const localKey = await KeyVaultDB.getKey(targetMember);
         if (localKey && localKey.publicKey) pubKeyJwk = localKey.publicKey;
         else if (window.fbDb && window.fbRef && window.fbGet) {
-            const snap = await window.fbGet(window.fbRef(window.fbDb, `family_public_keys/${targetMember}`));
-            if (snap.exists()) pubKeyJwk = snap.val();
+            const dir = await window.ensureMemberDirectory();
+            const targetUid = dir.byName[targetMember] && dir.byName[targetMember].uid;
+            if (targetUid) {
+                const snap = await window.fbGet(window.fbRef(window.fbDb, `family_public_keys/${targetUid}`));
+                if (snap.exists()) pubKeyJwk = snap.val();
+            }
+            if (!pubKeyJwk) {
+                // 舊版相容：搵返用名做 key 嘅舊公鑰
+                const legacy = await window.fbGet(window.fbRef(window.fbDb, `family_public_keys/${targetMember}`));
+                if (legacy.exists()) pubKeyJwk = legacy.val();
+            }
         }
         if (!pubKeyJwk) return await E2EE.encrypt(text);
 
@@ -1623,7 +1689,7 @@ window.addEventListener('offline', () => OfflineQueue.updatePill());
 function reconcileActivityId(tempId, realKey) {
     if (!tempId || !realKey || tempId === realKey) return;
     window.activities = (window.activities || []).map(a => a.id === tempId ? { ...a, id: realKey } : a);
-    localStorage.setItem('family_cached_activities', JSON.stringify(window.activities));
+    cacheActivities(window.activities);
     LocalPendingStore.removeByTempId(tempId);
 }
 
@@ -1681,7 +1747,7 @@ function triggerUndoAction() {
         window.pendingDeletedIds.delete(id);
         if (id.startsWith("local_") || id.startsWith("exp_")) LocalPendingStore.add(pendingDeleteItemSnapshot);
         if (!(window.activities || []).some(a => a && a.id === id)) window.activities.unshift(pendingDeleteItemSnapshot);
-        localStorage.setItem('family_cached_activities', JSON.stringify(window.activities));
+        cacheActivities(window.activities);
         renderCalendar();
         renderAgenda();
         updateAISummary();
@@ -1861,17 +1927,21 @@ async function saveEvent() {
     const nowTs = Date.now();
     const tempId = editKey || ("local_" + nowTs);
     let payload = null;
+    let ownerUid = "";
 
     if (isPrivate) {
         const privateEnvelope = { title, date, endDate, time, category, assignee, isPinned, reminderMinutes, attachment: currentAttachmentData, isExpense: false };
         const encrypted = await MemberE2EE.encryptWithPublicKey(JSON.stringify(privateEnvelope), assignee);
-        payload = { encrypted, isPrivate: true, owner: assignee, updatedAt: nowTs };
+        const dir = await window.ensureMemberDirectory();
+        ownerUid = (dir.byName[assignee] && dir.byName[assignee].uid) || "";
+        payload = { encrypted, isPrivate: true, owner: assignee, ownerUid: ownerUid, updatedAt: nowTs };
     } else {
         const cipherTitle = await E2EE.encrypt(title);
         payload = { title: cipherTitle, date, endDate: endDate || null, time, category, assignee, isPinned, reminderMinutes, attachment: currentAttachmentData, isPrivate: false, isExpense: false, updatedAt: nowTs };
     }
 
     const localItem = { id: tempId, title, date, endDate: endDate || null, time, category, assignee, isPinned, reminderMinutes, attachment: currentAttachmentData, isPrivate, isExpense: false, updatedAt: nowTs };
+    if (isPrivate && ownerUid) localItem.ownerUid = ownerUid;
 
     if (!editKey || editKey.startsWith("local_")) LocalPendingStore.add(localItem);
 
@@ -1882,7 +1952,7 @@ async function saveEvent() {
         window.activities.unshift(localItem);
     }
 
-    localStorage.setItem('family_cached_activities', JSON.stringify(window.activities));
+    cacheActivities(window.activities);
     selectedDateStr = date;
     renderCalendar();
     renderAgenda();
@@ -1947,7 +2017,7 @@ async function saveReceiptExpense() {
         window.activities.unshift(localItem);
     }
 
-    localStorage.setItem('family_cached_activities', JSON.stringify(window.activities));
+    cacheActivities(window.activities);
     selectedDateStr = date;
     renderCalendar();
     renderAgenda();
@@ -2005,7 +2075,7 @@ async function executeAINaturalInput() {
     const localItem = { id: tempId, title: cleanTitle, date: targetDate, endDate: null, time: targetTime, category: cat, assignee: matchedAssignee, isPinned, isPrivate: false, isExpense: false, updatedAt: nowTs };
     LocalPendingStore.add(localItem);
     window.activities.unshift(localItem);
-    localStorage.setItem('family_cached_activities', JSON.stringify(window.activities));
+    cacheActivities(window.activities);
     selectedDateStr = targetDate;
     renderCalendar();
     renderAgenda();
@@ -2032,7 +2102,7 @@ async function deleteEventItem(id) {
     window.pendingDeletedIds.add(id);
     LocalPendingStore.removeByTempId(id);
     window.activities = window.activities.filter(a => a && a.id !== id);
-    localStorage.setItem('family_cached_activities', JSON.stringify(window.activities));
+    cacheActivities(window.activities);
     renderCalendar();
     renderAgenda();
     updateAISummary();
@@ -2173,11 +2243,21 @@ function getLunarDayText(dateStr) {
     } catch (e) { return ""; }
 }
 
-window.activities = JSON.parse(localStorage.getItem('family_cached_activities') || "[]");
+window.activities = (JSON.parse(localStorage.getItem('family_cached_activities') || "[]") || []).filter(a => a && !a.isPrivate);
+
+// 本地快取只存非私人活動：解密咗嘅私人內容唔可以留喺 localStorage
+function cacheActivities(list) {
+    try {
+        const safe = (list || []).filter(a => a && !a.isPrivate);
+        localStorage.setItem('family_cached_activities', JSON.stringify(safe));
+    } catch (e) { console.warn("[Cache] 寫入快取失敗:", e); }
+}
 let currentMonthDate = new Date();
 let selectedDateStr = formatDayStr(new Date());
-let currentUser = localStorage.getItem('family_auth_user') || "";
-let isGuest = !currentUser;
+let currentUser = "";
+let currentUid = "";
+let currentUserRole = "";
+let isGuest = true;
 let currentCalZoom = parseFloat(localStorage.getItem('family_cal_zoom') || "1.0");
 
 function applyCalendarZoom(factor) {
@@ -2197,7 +2277,7 @@ function cycleCalendarZoom() {
 window.updateActivitiesFromNative = function(data) {
     if (Array.isArray(data) && data.length > 0) {
         window.activities = data;
-        localStorage.setItem('family_cached_activities', JSON.stringify(data));
+        cacheActivities(data);
         renderCalendar();
         renderAgenda();
         updateAISummary();
@@ -2207,8 +2287,8 @@ window.updateActivitiesFromNative = function(data) {
 document.addEventListener('DOMContentLoaded', () => {
     applyCalendarZoom(currentCalZoom);
     OfflineQueue.updatePill();
-    if (currentUser) applyLoginState(currentUser);
-    else renderGuestState();
+    // 登入狀態只由 Firebase Auth 嘅 onAuthStateChanged 決定，唔再用 localStorage 恢復
+    renderGuestState();
     
     document.getElementById('settingWeekStartSelect').value = String(WEEK_START_DAY);
     document.getElementById('settingShowLunarCheckbox').checked = SHOW_LUNAR;
@@ -2227,7 +2307,6 @@ document.addEventListener('DOMContentLoaded', () => {
 function applyLoginState(name) {
     currentUser = name;
     isGuest = false;
-    localStorage.setItem('family_auth_user', name);
     const badge = document.getElementById('authBadgeBtn');
     if (badge) { badge.innerText = `👑 ${name}`; badge.className = 'auth-badge logged-in'; }
     document.getElementById('logoutBtn').style.display = 'inline';
@@ -2238,8 +2317,9 @@ function applyLoginState(name) {
 
 function renderGuestState() {
     currentUser = "";
+    currentUid = "";
+    currentUserRole = "";
     isGuest = true;
-    localStorage.removeItem('family_auth_user');
     const badge = document.getElementById('authBadgeBtn');
     if (badge) { badge.innerText = "🔒 訪客模式"; badge.className = 'auth-badge'; }
     document.getElementById('logoutBtn').style.display = 'none';
@@ -2302,7 +2382,7 @@ function renderCalendar() {
             } else {
                 if (a.date !== dStr) return false;
             }
-            if (a.isPrivate) return currentUser && (a.assignee === currentUser || a.owner === currentUser);
+            if (a.isPrivate) return currentUser && (a.ownerUid ? a.ownerUid === currentUid : (a.assignee === currentUser || a.owner === currentUser));
             return true;
         });
 
@@ -2377,7 +2457,7 @@ function renderAgenda() {
         } else {
             if (a.date !== selectedDateStr) return false;
         }
-        if (a.isPrivate) return currentUser && (a.assignee === currentUser || a.owner === currentUser);
+        if (a.isPrivate) return currentUser && (a.ownerUid ? a.ownerUid === currentUid : (a.assignee === currentUser || a.owner === currentUser));
         return true;
     });
 
@@ -2585,6 +2665,10 @@ function shareWhatsApp() {
     window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`, '_blank');
 }
 
+function signInWithApple() {
+    HIG.alert("提示", "Apple 登入未設定，請用電郵登入。如需啟用，請先喺 Firebase Console 啟用 Apple 登入供應商。");
+}
+
 async function submitLogin() {
     const member = document.getElementById('loginSelectMember').value;
     const pwd = document.getElementById('loginPasswordInput').value.trim();
@@ -2594,7 +2678,7 @@ async function submitLogin() {
         const nameMap = { iron: "鐵", daddy: "Daddy", mummy: "Mummy", jolie: "Jolie", leisel: "熹", karis: "蓓" };
         const memberName = nameMap[member] || "鐵";
         await MemberE2EE.initMemberKeys(memberName, pwd);
-        applyLoginState(memberName);
+        // 登入狀態由 onAuthStateChanged 核實 members/<uid> 之後先至更新，呢度唔直接 set
         closeModal();
     } catch (e) {
         HIG.alert("登入失敗", "密碼不正確！");
