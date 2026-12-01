@@ -798,11 +798,11 @@ header {
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
   import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app-check.js";
-  import { 
-    initializeAuth, browserLocalPersistence, inMemoryPersistence, getAuth, 
-    signInWithEmailAndPassword, signOut, deleteUser, reauthenticateWithCredential, 
-    EmailAuthProvider, OAuthProvider, signInWithPopup, signInWithCredential, 
-    signInWithRedirect, getRedirectResult, onAuthStateChanged 
+  import {
+    initializeAuth, browserLocalPersistence, inMemoryPersistence, getAuth,
+    signInWithEmailAndPassword, signOut, deleteUser, reauthenticateWithCredential,
+    EmailAuthProvider, OAuthProvider, signInWithPopup, signInWithCredential,
+    signInWithRedirect, getRedirectResult, onAuthStateChanged
   } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
   import { getDatabase, ref, onValue, set, push, update, remove, get } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
 
@@ -2713,8 +2713,8 @@ function renderCalendar() {
     document.getElementById('calendarMonthLabel').innerText = `${y}年 ${m + 1}月`;
 
     const weekRow = document.getElementById('weekdaysRowNode');
-    const weekLabels = WEEK_START_DAY === 1 
-        ? ["一", "二", "三", "四", "五", "六", "日"] 
+    const weekLabels = WEEK_START_DAY === 1
+        ? ["一", "二", "三", "四", "五", "六", "日"]
         : ["日", "一", "二", "三", "四", "五", "六"];
     weekRow.innerHTML = weekLabels.map(l => `<div class="${l==='日'?'sunday':(l==='六'?'saturday':'')}">${l}</div>`).join('');
 
