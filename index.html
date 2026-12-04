@@ -798,11 +798,11 @@ header {
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
   import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app-check.js";
-  import {
-    initializeAuth, browserLocalPersistence, inMemoryPersistence, getAuth,
-    signInWithEmailAndPassword, signOut, deleteUser, reauthenticateWithCredential,
-    EmailAuthProvider, OAuthProvider, signInWithPopup, signInWithCredential,
-    signInWithRedirect, getRedirectResult, onAuthStateChanged
+  import { 
+    initializeAuth, browserLocalPersistence, inMemoryPersistence, getAuth, 
+    signInWithEmailAndPassword, signOut, deleteUser, reauthenticateWithCredential, 
+    EmailAuthProvider, OAuthProvider, signInWithPopup, signInWithCredential, 
+    signInWithRedirect, getRedirectResult, onAuthStateChanged 
   } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
   import { getDatabase, ref, onValue, set, push, update, remove, get } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
 
@@ -1481,6 +1481,15 @@ async function resolveMemberIdentity(user) {
             <div style="display:flex; gap:8px; align-items:center;">
                 <input type="number" id="budgetSettingInput" class="form-input" style="margin:0; flex:1;" placeholder="15000">
                 <button class="submit-btn-block" style="margin:0; width:auto; padding:8px 14px; font-size:13px;" onclick="saveMonthlyBudgetSetting()">儲存預算</button>
+            </div>
+        </div>
+
+        <div id="cleanupTestSection" style="display:none; background:rgba(255,59,48,0.06); border:1px solid rgba(255,59,48,0.25); border-radius:12px; padding:10px 12px; margin-bottom:14px;">
+            <div style="font-size:12.5px; font-weight:700; color:#ff3b30; margin-bottom:4px;">🧹 清理異常 Test 活動</div>
+            <div style="font-size:12px; color:var(--apple-text-secondary); margin-bottom:8px;">刪除 2026-12-05 全部標題係「Test」嘅活動，連埋留言一齊刪。只限管理員，用前會先顯示數量。</div>
+            <div style="display:flex; gap:8px; align-items:center;">
+                <button class="submit-btn-block" style="margin:0; width:auto; padding:8px 14px; font-size:13px; background:#ff3b30;" onclick="cleanupTestActivities()">清理 Test 活動</button>
+                <span id="cleanupTestStatus" style="font-size:12px; color:var(--apple-text-secondary);"></span>
             </div>
         </div>
 
@@ -2444,6 +2453,53 @@ async function createActivityOnDate(base, targetDate, targetEndDate) {
     }
 }
 
+// ─── 清理異常 Test 活動（2026-12-05，幾千個重複 Test）───
+// 只刪除 date 係 2026-12-05、標題係「Test」字串嘅活動，連埋佢哋嘅留言一齊刪。
+// 用前會先顯示數量，等管理員確認先至刪。
+async function cleanupTestActivities() {
+    if (isGuest) return;
+    if (currentUserRole !== 'admin') { await HIG.alert("只有管理員可以用", "呢個清理功能只限管理員。"); return; }
+    if (!window.fbDb || !window.fbRef || !window.fbGet || !window.fbRemove) return;
+    const statusEl = document.getElementById('cleanupTestStatus');
+    const setStatus = (t) => { if (statusEl) statusEl.textContent = t; };
+    setStatus("數緊…");
+    let snap;
+    try {
+        snap = await window.fbGet(window.fbRef(window.fbDb, "family_calendar_activities"));
+    } catch (e) {
+        setStatus("讀取失敗，請再試。");
+        return;
+    }
+    const all = snap.val() || {};
+    const ids = Object.keys(all).filter(id => {
+        const a = all[id];
+        return a && typeof a.title === "string" && a.title === "Test" && a.date === "2026-12-05";
+    });
+    if (ids.length === 0) { setStatus("搵唔到 2026-12-05 嘅 Test 活動。"); return; }
+    if (!await HIG.confirm("清理 Test 活動", "搵到 " + ids.length + " 個 2026-12-05 嘅「Test」活動，確定全部刪除？刪咗唔可以還原。")) { setStatus(""); return; }
+    setStatus("刪除緊 0 / " + ids.length + "…");
+    let done = 0;
+    const CHUNK = 100;
+    for (let i = 0; i < ids.length; i += CHUNK) {
+        const chunk = ids.slice(i, i + CHUNK);
+        await Promise.all(chunk.map(async (id) => {
+            try {
+                await window.fbRemove(window.fbRef(window.fbDb, "family_calendar_activities/" + id));
+                await window.fbRemove(window.fbRef(window.fbDb, "family_activity_comments/" + id));
+            } catch (e) { /* 個別失敗唔停成批 */ }
+            done++;
+        }));
+        setStatus("刪除緊 " + done + " / " + ids.length + "…");
+    }
+    const idSet = new Set(ids);
+    window.activities = (window.activities || []).filter(a => a && !idSet.has(a.id));
+    cacheActivities(window.activities);
+    renderCalendar();
+    renderAgenda();
+    updateAISummary();
+    setStatus("完成，已刪除 " + done + " 個 Test 活動。");
+}
+
 // ─── 刪除行程 ───
 async function deleteEventItem(id) {
     if (isGuest) return;
@@ -2713,8 +2769,8 @@ function renderCalendar() {
     document.getElementById('calendarMonthLabel').innerText = `${y}年 ${m + 1}月`;
 
     const weekRow = document.getElementById('weekdaysRowNode');
-    const weekLabels = WEEK_START_DAY === 1
-        ? ["一", "二", "三", "四", "五", "六", "日"]
+    const weekLabels = WEEK_START_DAY === 1 
+        ? ["一", "二", "三", "四", "五", "六", "日"] 
         : ["日", "一", "二", "三", "四", "五", "六"];
     weekRow.innerHTML = weekLabels.map(l => `<div class="${l==='日'?'sunday':(l==='六'?'saturday':'')}">${l}</div>`).join('');
 
@@ -2996,6 +3052,7 @@ function handleTopManageClick() {
 }
 function openManageModal() {
     document.getElementById('budgetSettingInput').value = MONTHLY_BUDGET;
+    document.getElementById('cleanupTestSection').style.display = (currentUserRole === 'admin') ? 'block' : 'none';
     document.getElementById('manageModal').style.display = 'flex';
 }
 function closeManageModal() { document.getElementById('manageModal').style.display = 'none'; }
